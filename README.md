@@ -1,0 +1,235 @@
+<div align="center">
+
+# 📍 Reel Spots
+
+**Share a food reel from your iPhone. It shows up as a pin on your own map.**
+
+Instagram captions in, a searchable "places to try" map out. Claude reads each post,
+works out which restaurant it's about and where it is, and pins it.
+
+![Python](https://img.shields.io/badge/Python-standard_library_only-3776AB?logo=python&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![shadcn/ui](https://img.shields.io/badge/shadcn%2Fui-components-000000?logo=shadcnui&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind-4-06B6D4?logo=tailwindcss&logoColor=white)
+![Leaflet](https://img.shields.io/badge/Leaflet-maps-199900?logo=leaflet&logoColor=white)
+![Claude](https://img.shields.io/badge/Claude-Code-D97757?logo=anthropic&logoColor=white)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
+  <img alt="Reel Spots map with a list of saved restaurants grouped by city" src="docs/screenshot-light.png">
+</picture>
+
+<sub>Screenshot uses made-up demo places from <a href="docs/demo-places.json"><code>docs/demo-places.json</code></a>.</sub>
+
+</div>
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["📱 iPhone<br/>Share → Save to Reel Spots"] -->|appends the link| B["☁️ iCloud Drive<br/>Shortcuts/ReelSpots/inbox.txt"]
+    B -->|syncs to your Mac| C["🐍 reelspots.py<br/>(runs in the background)"]
+    C -->|caption| D{"🤖 Claude"}
+    D -->|"unclear? look at the cover picture"| D
+    D -->|"still unclear? search the web"| D
+    D -->|name, city, address| E["🗺️ OpenStreetMap<br/>address → coordinates"]
+    E --> F["map.html<br/>open in any browser"]
+```
+
+1. You share a reel to the **Save to Reel Spots** shortcut on your iPhone. It adds the link to a text file in iCloud Drive.
+2. On your Mac, `reelspots.py` notices the new link and fetches the post's public caption (no video is downloaded).
+3. **Claude** reads the caption and pulls out each restaurant, the city and what to order.
+   - If the caption doesn't make it clear, Claude looks at the post's **cover picture** for names on screen.
+   - If it's still unclear (say, only an `@handle`), Claude **searches the web** to find the city and address.
+4. The address is turned into map coordinates with OpenStreetMap, and `map.html` is rebuilt.
+
+Everything runs on your Mac. Claude is used through **your Claude plan** via Claude Code, so there's no API key and no extra bill.
+
+## Features
+
+- 🍔 **Emoji pins by cuisine** (burgers, ramen, coffee, cocktails…) that turn green with a ✓ once you've tried a place
+- 🔎 **Search** names, dishes and neighborhoods (press <kbd>/</kbd>), filter by **city** or **To try / Tried**
+- 🗂️ **List grouped by city** with "what to order" from the reel
+- 🎬 One click to **watch the reel** again or open the place in **Google Maps / Apple Maps**
+- 🧠 Shows **why** a pin is where it is (for example "confirmed from the caption's address")
+- 🌗 **Light and dark mode** that follow your Mac
+- 📱 **Phone layout** with a bottom sheet
+- 🔁 **No duplicates**: the same place from two reels becomes one pin listing both reels
+- 📦 The map is **one self-contained HTML file**: bookmark it, it works offline except for the map tiles
+
+---
+
+## Setup
+
+### 1. Mac (5 minutes)
+
+Install [Claude Code](https://claude.com/claude-code) and sign in with your Claude account:
+
+```bash
+curl -fsSL https://claude.ai/install.sh | bash
+claude            # pick "Claude account with subscription", sign in, then /exit
+```
+
+Then:
+
+```bash
+git clone https://github.com/julianp15/reel-spots.git ~/Code/reel-spots
+cd ~/Code/reel-spots
+python3 reelspots.py setup      # makes the iCloud inbox folder and an empty map
+python3 reelspots.py status     # should say "your Claude plan via Claude Code"
+```
+
+Try it with any food reel:
+
+```bash
+python3 reelspots.py add "https://www.instagram.com/reel/XXXXXXXX/"
+python3 reelspots.py map        # opens the map
+```
+
+> [!NOTE]
+> If `ANTHROPIC_API_KEY` is set in your shell, Claude Code would bill the API instead of your plan.
+> The script removes that variable before it calls Claude Code, but you can also remove it from `~/.zshrc`.
+
+### 2. iPhone Shortcut (3 minutes)
+
+In the **Shortcuts** app:
+
+1. Tap **+** and name the shortcut **Save to Reel Spots**.
+2. Tap **ⓘ**, turn on **Show in Share Sheet**, then tap Done.
+3. In *Receive **Any** input from **Share Sheet***, tap **Any**, select only **URLs** and **Text**, and set *If there's no input* to **Get Clipboard**.
+4. Add **Append to Text File**: Text **Shortcut Input**, File Path `ReelSpots/inbox.txt`, **Make New Line** on.
+5. Add **Show Notification** with `Saved to Reel Spots 📍`.
+
+In Instagram: **Share (paper plane) → Share…** (the square-with-arrow icon, not the row of friends), then scroll down to **Save to Reel Spots**.
+
+<details>
+<summary>Can't find it in the share sheet?</summary>
+
+Scroll to the very bottom, tap **Edit Actions…** and tap the green **+** next to it to pin it near the top.
+If it's still missing, open the shortcut, tap **ⓘ**, check **Show in Share Sheet** is on and that the input types include **URLs**, then fully close and reopen Instagram.
+</details>
+
+<details>
+<summary>Add a hint when the caption doesn't name the place</summary>
+
+Add an **Ask for Input** action ("Place name? (optional)") before the *Append* step, and set its text to
+`Shortcut Input | Provided Input`. Anything after the `|` is passed to Claude as a hint.
+</details>
+
+### 3. Keep it running
+
+```bash
+./run-in-background.sh          # starts at login and runs silently
+./run-in-background.sh off      # stop it
+python3 reelspots.py watch      # or: run in this terminal, checking every 60s
+```
+
+Bookmark `~/Code/reel-spots/map.html` and refresh it to see new spots.
+
+> [!IMPORTANT]
+> macOS protects the iCloud folder the Shortcut writes to. Give **Python** Full Disk Access in
+> **System Settings → Privacy & Security → Full Disk Access** (use **+** and press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>G</kbd> to paste the path
+> `/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app`),
+> then run `./run-in-background.sh` again. The background job launches that Python directly so the permission applies.
+
+---
+
+## Everyday commands
+
+| Command | What it does |
+|---|---|
+| `python3 reelspots.py` | process new links once and rebuild the map |
+| `python3 reelspots.py add URL "Owamni, Minneapolis"` | add or redo one reel, with an optional hint |
+| `python3 reelspots.py map` | rebuild the map and open it |
+| `python3 reelspots.py list` | print all saved places |
+| `python3 reelspots.py remove "Place Name"` | take a place off the map |
+| `python3 reelspots.py status` | check the inboxes, Claude Code and failed links |
+
+Your places live in `data/places.json`, plain JSON you can edit by hand (then run `python3 reelspots.py map`).
+"Tried" ticks are saved in your browser.
+
+## Settings
+
+Copy [`.env.example`](.env.example) to `.env`. Everything is optional.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `REELSPOTS_CLI_MODEL` | `haiku` | model that reads captions |
+| `REELSPOTS_RESEARCH_MODEL` | `sonnet` | model for the picture and web-search passes |
+| `REELSPOTS_WEB_SEARCH` | `on` | `off` skips the web-search pass |
+| `REELSPOTS_IMAGES` | `on` | `off` skips looking at the cover picture |
+| `REELSPOTS_BACKEND` | Claude Code | `api` uses `ANTHROPIC_API_KEY` instead of your plan |
+
+## How it handles tricky reels
+
+| Situation | What happens |
+|---|---|
+| Only an `@handle`, no city | Claude searches the web for the venue and its address |
+| Name only shown on screen | Claude reads the cover frame / first photo |
+| Name only said out loud, or on later slides | Instagram doesn't share those without a login, so add a hint: `add URL "Place, City"` |
+| "Top 5 spots" reel | all five are pinned |
+| Address can't be found | pin goes in the city centre with a dashed outline and an "Approximate pin" note |
+| Same place in two reels | one pin, both reels linked |
+
+## Privacy and safety
+
+- **Nothing leaves your Mac except:** the Instagram page fetch, the Claude request, the map tiles (Esri) and the address lookup (OpenStreetMap Nominatim).
+- Claude runs with **no access to your files or tools**. The web-search pass can use web search only; the picture pass has no tools at all. Captions are written by strangers, so they are treated as clues, never instructions.
+- No Instagram login, no scraping behind logins, no video downloads.
+- `data/`, `logs/`, `map.html` and `.env` are git-ignored, so your places and any keys never end up in the repo.
+
+---
+
+## Development
+
+The map UI is a small **React + TypeScript** app in [`web/`](web/) built with **[shadcn/ui](https://ui.shadcn.com)**,
+**Tailwind CSS 4** and **react-leaflet**. Vite bundles it into one self-contained HTML file, which is committed as
+`map_template.html`. So you only need Node.js to **change** the design, not to use Reel Spots.
+
+```bash
+cd web
+npm install
+npm run dev       # live preview with made-up sample places
+npm run build     # type-checks, bundles, and writes ../map_template.html
+cd .. && python3 reelspots.py map
+```
+
+`reelspots.py` fills the `/*__PLACES__*/[]` slot in the template with your places to produce `map.html`.
+
+### Project layout
+
+```
+reel-spots/
+├── reelspots.py            # the whole pipeline: inbox → caption → Claude → geocode → map
+├── run-in-background.sh    # start/stop the launchd background job
+├── map_template.html       # built map UI (generated by web/, committed)
+├── .env.example            # optional settings
+├── docs/                   # screenshots + demo data
+└── web/                    # map UI source (React, shadcn/ui, Tailwind, Leaflet)
+    └── src/
+        ├── App.tsx                     # layout, filters, state
+        ├── components/place-map.tsx    # Leaflet map, emoji pins, popups
+        ├── components/side-panel.tsx   # header, stats, search, tabs, city filter
+        ├── components/place-card.tsx   # one place in the list
+        ├── components/place-popup.tsx  # the popup on a pin
+        ├── components/ui/              # shadcn/ui components
+        └── lib/places.ts               # emoji, "tried" storage, dark mode
+```
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Log says `Operation not permitted` | give Python Full Disk Access (see Setup step 3), then `./run-in-background.sh` |
+| Log says `Resource deadlock avoided` | iCloud hadn't downloaded the inbox yet. The script now asks iCloud to fetch it, so this clears itself |
+| A link was saved but nothing shows up | open the Files app on the iPhone to nudge iCloud, then check `python3 reelspots.py status` |
+| Map is blank or grey | you're offline, or the tile server is down. Pins still show |
+| "Claude Code: … login" | run `claude` once in Terminal and sign in |
+
+---
+
+<div align="center">
+<sub>Map tiles © Esri · Geocoding © OpenStreetMap contributors · Built with Claude Code</sub>
+</div>

@@ -1,0 +1,22 @@
+# --- secrets: never commit these ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+api_header
+
+# --- your personal data (saved places, links you shared, logs) ---
+data/
+logs/
+inbox.txt
+map.html
+
+# --- build output and tooling ---
+node_modules/
+web/dist/
+web/.vite/
+__pycache__/
+*.pyc
+.DS_Store
+*.backup.*
