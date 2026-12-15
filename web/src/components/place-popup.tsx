@@ -1,4 +1,4 @@
-import { CheckIcon, MapPinIcon, PlayIcon, SearchCheckIcon, TriangleAlertIcon } from "lucide-react"
+import { BookmarkPlusIcon, CheckIcon, MapPinIcon, PlayIcon, SearchCheckIcon, TriangleAlertIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { emojiFor, mapsQuery, shortCity } from "@/lib/places"
@@ -69,15 +69,24 @@ export function PlacePopup({ place: p, tried, onToggleTried, compact }: { place:
               </a>
             </Button>
           ))}
-          <Button asChild variant="outline">
-            <a href={`https://www.google.com/maps/search/?api=1&query=${q}`} target="_blank" rel="noopener noreferrer">Google Maps</a>
+          {/* Opens the place's own page in Google Maps (the app on a phone), where Save adds it to a list.
+              Google has no API for saved lists, so this one tap is as close as it gets. */}
+          <Button asChild variant="outline" className="col-span-2 border-blue-500/40 text-blue-700 hover:bg-blue-500/10 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-300">
+            <a
+              href={`https://www.google.com/maps/search/?api=1&query=${q}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Opens the place in Google Maps. Tap Save there to add it to a list."
+            >
+              <BookmarkPlusIcon data-icon="inline-start" /> Save in Google Maps
+            </a>
           </Button>
           <Button asChild variant="outline">
             <a href={`https://maps.apple.com/?q=${q}`} target="_blank" rel="noopener noreferrer">Apple Maps</a>
           </Button>
           <Button
             variant={tried ? "default" : "secondary"}
-            className={cn("col-span-2", tried && "bg-emerald-600 text-white hover:bg-emerald-600/85")}
+            className={cn(tried && "bg-emerald-600 text-white hover:bg-emerald-600/85")}
             onClick={onToggleTried}
           >
             <CheckIcon data-icon="inline-start" /> {tried ? "Tried it" : "Mark as tried"}

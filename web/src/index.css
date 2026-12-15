@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Leaflet goes in the base layer so Tailwind/shadcn classes (button colors etc.) win over it. */
+@import "leaflet/dist/leaflet.css" layer(base);
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
@@ -195,8 +197,6 @@ body { overflow: hidden; -webkit-font-smoothing: antialiased; }
 }
 .leaflet-container a.leaflet-popup-close-button:hover { background: rgb(0 0 0 / .4); color: #fff; }
 .leaflet-container .leaflet-popup-content a[data-slot="button"] { text-decoration: none; }
-.leaflet-container .leaflet-popup-content a[data-variant="default"] { color: var(--primary-foreground); }
-.leaflet-container .leaflet-popup-content a[data-variant="outline"] { color: var(--foreground); }
 
 /* Radix ScrollArea wraps content in a display:table box that grows wider than the panel. */
 [data-slot="scroll-area-viewport"] > div { display: block !important; }
