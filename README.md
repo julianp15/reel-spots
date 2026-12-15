@@ -13,6 +13,7 @@ works out which restaurant it's about and where it is, and pins it.
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind-4-06B6D4?logo=tailwindcss&logoColor=white)
 ![Leaflet](https://img.shields.io/badge/Leaflet-maps-199900?logo=leaflet&logoColor=white)
 ![Claude](https://img.shields.io/badge/Claude-Code-D97757?logo=anthropic&logoColor=white)
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
@@ -227,6 +228,10 @@ reel-spots/
 | A link was saved but nothing shows up | open the Files app on the iPhone to nudge iCloud, then check `python3 reelspots.py status` |
 | Map is blank or grey | you're offline, or the tile server is down. Pins still show |
 | "Claude Code: … login" | run `claude` once in Terminal and sign in |
+
+## License
+
+[MIT](LICENSE) © 2026 Julian Patterson
 
 ---
 
