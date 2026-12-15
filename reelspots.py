@@ -2,16 +2,16 @@
 """
 Reel Spots - turn Instagram reel links into pins on a local map.
 
-Your iPhone Shortcut appends shared reel links to an inbox.txt in iCloud Drive.
-This script reads new links, grabs the caption, asks Claude which restaurant(s)
+Your iPhone Shortcut adds each shared reel link to a "Reel Spots" list in Reminders
+(older setups append to an inbox.txt in iCloud Drive; both are read). This script reads new links, grabs the caption, asks Claude which restaurant(s)
 it's about, geocodes them with OpenStreetMap, and rebuilds map.html.
 
 Standard library only - no pip installs needed.
 
 Commands:
-  python3 reelspots.py setup              create .env, iCloud inbox folder, data file
+  python3 reelspots.py setup              create .env, Reminders list, iCloud inbox folder, data file
   python3 reelspots.py                    process new links once and rebuild the map
-  python3 reelspots.py watch [--every 60] keep checking for new links
+  python3 reelspots.py watch [--every 60] keep checking for new links (live map at http://localhost:8737)
   python3 reelspots.py add URL ["note"]   add one reel now (note = hint, e.g. "Owamni Minneapolis")
   python3 reelspots.py map                rebuild map.html and open it
   python3 reelspots.py list               print everything on the map
@@ -29,12 +29,14 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
 from html.parser import HTMLParser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_PATH = os.path.join(ROOT, "data", "places.json")
@@ -61,6 +63,11 @@ BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1
               "(KHTML, like Gecko) Version/17.0 Safari/605.1.15")
 APP_UA = "ReelSpots/1.0 (personal restaurant wishlist map)"
 MAX_ATTEMPTS = 3
+
+# The iPhone Shortcut adds each shared link as a reminder in this list. Reminders syncs through
+# iCloud within seconds (iCloud Drive files from Shortcuts can take hours). Set
+# REELSPOTS_REMINDERS=off to stop reading it, or REELSPOTS_REMINDERS_LIST to use another list name.
+REMINDERS_LIST = "Reel Spots"
 
 URL_RE = re.compile(r"https?://[^\s|<>\"']+")
 IG_RE = re.compile(r"instagram\.com/(?:[\w.]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]+)")
@@ -703,12 +710,131 @@ def read_inboxes():
     return seen
 
 
+# ---------------------------------------------------------------- reminders
+
+# JXA (JavaScript for Automation) so the reminders come back as JSON. Fetching each property for
+# the whole filtered list at once is far faster than walking reminders one by one.
+_JXA_READ = r"""
+function run(argv) {
+  const app = Application('Reminders');
+  const lists = app.lists.whose({name: argv[0]})();
+  if (!lists.length) return JSON.stringify({missing: true});
+  const rs = lists[0].reminders.whose({completed: false});
+  const ids = rs.id(), names = rs.name(), bodies = rs.body();
+  return JSON.stringify({items: ids.map((id, i) => ({id: id, name: names[i] || '', body: bodies[i] || ''}))});
+}
+"""
+
+_JXA_DONE = r"""
+function run(argv) {
+  const app = Application('Reminders');
+  for (const id of argv) {
+    try { app.reminders.byId(id).completed = true; } catch (e) {}
+  }
+  return 'ok';
+}
+"""
+
+_reminders_warned = set()
+
+
+def reminders_list():
+    return os.environ.get("REELSPOTS_REMINDERS_LIST", REMINDERS_LIST).strip() or REMINDERS_LIST
+
+
+def reminders_enabled():
+    return sys.platform == "darwin" and \
+        os.environ.get("REELSPOTS_REMINDERS", "on").strip().lower() not in ("off", "0", "no", "false")
+
+
+def _warn_once(key, msg):
+    if key not in _reminders_warned:
+        _reminders_warned.add(key)
+        log(msg)
+
+
+def _osascript(script, args, timeout=60):
+    return subprocess.run(["/usr/bin/osascript", "-l", "JavaScript", "-e", script] + list(args),
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def read_reminders():
+    """Open reminders in the Reel Spots list -> [(reminder_id, url, note)].
+    The URL can be in the title or the notes; any other text in them becomes the hint."""
+    if not reminders_enabled():
+        return []
+    try:
+        r = _osascript(_JXA_READ, [reminders_list()])
+    except subprocess.TimeoutExpired:
+        _warn_once("timeout", "Reminders didn't answer. If macOS is asking whether Python may control "
+                              "Reminders, click OK.")
+        return []
+    if r.returncode != 0:
+        err = (r.stderr or "").strip()
+        if "-1743" in err or "not allowed" in err.lower():
+            _warn_once("denied", "Not allowed to read Reminders. Turn it on in System Settings > Privacy & "
+                                 "Security > Automation (Python > Reminders).")
+        else:
+            _warn_once("err:" + err[:80], "Can't read Reminders: %s" % err)
+        return []
+    _reminders_warned.discard("timeout")
+    try:
+        out = json.loads(r.stdout or "{}")
+    except ValueError:
+        return []
+    if out.get("missing"):
+        _warn_once("missing", "No \"%s\" list in Reminders yet - run: python3 reelspots.py setup" % reminders_list())
+        return []
+    found = []
+    for it in out.get("items", []):
+        text = ("%s\n%s" % (it.get("name", ""), it.get("body", ""))).strip()
+        m = URL_RE.search(text)
+        if not m:
+            continue
+        url = m.group(0).rstrip(".,)")
+        note = " ".join(URL_RE.sub(" ", text).replace("|", " ").split())
+        found.append((it["id"], url, note))
+    return found
+
+
+def complete_reminders(ids):
+    if not ids:
+        return
+    try:
+        _osascript(_JXA_DONE, ids)
+    except subprocess.TimeoutExpired:
+        log("Couldn't tick off reminders (Reminders didn't answer); will try again.")
+
+
+def make_reminders_list():
+    script = r"""
+function run(argv) {
+  const app = Application('Reminders');
+  if (app.lists.whose({name: argv[0]})().length) return 'exists';
+  app.make({new: 'list', withProperties: {name: argv[0]}});
+  return 'made';
+}
+"""
+    r = _osascript(script, [reminders_list()])
+    return (r.stdout or "").strip() or (r.stderr or "").strip()
+
+
 def run_once(data):
     changed = False
     for url, note in read_inboxes():
         if process_link(data, url, note):
             changed = True
             save_data(data)
+    finished = []
+    for rid, url, note in read_reminders():
+        if process_link(data, url, note):
+            changed = True
+            save_data(data)
+        rec = data["links"].get(link_key(url), {})
+        # Tick it off once it's handled (or has used up its retries); otherwise retry next round.
+        if rec.get("status") == "done" or rec.get("attempts", 0) >= MAX_ATTEMPTS:
+            finished.append(rid)
+    complete_reminders(finished)
     if changed or not os.path.exists(MAP_PATH):
         build_map(data)
     return changed
@@ -724,6 +850,61 @@ def build_map(data):
     with open(MAP_PATH, "w", encoding="utf-8") as f:
         f.write(out)
     log("Map updated: %d places -> %s" % (len(data["places"]), MAP_PATH))
+
+
+# ------------------------------------------------------------- live server
+
+# While the watcher runs it also serves the map at http://localhost:8737. The page re-reads
+# /places.json every few seconds, so new pins appear without refreshing. Only this Mac can reach
+# it (127.0.0.1). REELSPOTS_PORT changes the port; REELSPOTS_SERVE=off turns it off.
+
+class MapHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if path in ("/", "/index.html", "/map.html"):
+            self._send_file(MAP_PATH, "text/html; charset=utf-8")
+        elif path == "/places.json":
+            try:
+                with open(DATA_PATH, encoding="utf-8") as f:
+                    places = json.load(f).get("places", [])
+            except (OSError, ValueError):
+                places = []
+            self._send(json.dumps(places, ensure_ascii=False).encode("utf-8"), "application/json")
+        else:
+            self.send_error(404)
+
+    def _send_file(self, path, ctype):
+        try:
+            with open(path, "rb") as f:
+                body = f.read()
+        except OSError:
+            return self.send_error(503, "map not built yet")
+        self._send(body, ctype)
+
+    def _send(self, body, ctype):
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def serve_map():
+    if os.environ.get("REELSPOTS_SERVE", "on").strip().lower() in ("off", "0", "no", "false"):
+        return None
+    port = int(os.environ.get("REELSPOTS_PORT", "8737"))
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), MapHandler)
+    except OSError as e:
+        log("Live map not started (port %d busy: %s)" % (port, e))
+        return None
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    log("Live map: http://localhost:%d (updates by itself)" % port)
+    return srv
 
 
 # ----------------------------------------------------------------- commands
@@ -753,6 +934,12 @@ def cmd_setup():
     if not made:
         print("Couldn't find iCloud Drive's Shortcuts folder yet - run the Shortcut once from your "
               "phone (it creates it), then run setup again. You can test with ./inbox.txt meanwhile.")
+    if reminders_enabled():
+        res = make_reminders_list()
+        if res in ("made", "exists"):
+            print("Reminders list \"%s\" %s." % (reminders_list(), "created" if res == "made" else "is ready"))
+        else:
+            print("Couldn't set up the Reminders list: %s" % res)
     data = load_data()
     save_data(data)
     build_map(data)
@@ -762,6 +949,8 @@ def cmd_status(data):
     print("Inboxes:")
     for p in INBOXES:
         print("  [%s] %s" % ("found" if os.path.exists(p) else " -  ", p))
+    if reminders_enabled():
+        print("Reminders list \"%s\": %d open link(s) waiting" % (reminders_list(), len(read_reminders())))
     b = backend()
     if b == "claude-cli":
         print("Claude: your Claude plan via Claude Code (%s)" % find_claude_cli())
@@ -809,6 +998,9 @@ def main():
             log("No new links.")
     elif a.cmd == "watch":
         log("Watching for new links every %ds (Ctrl-C to stop)..." % a.every)
+        if not os.path.exists(MAP_PATH):
+            build_map(data)
+        serve_map()
         while True:
             try:
                 run_once(data)
@@ -823,7 +1015,12 @@ def main():
         build_map(data)
     elif a.cmd == "map":
         build_map(data)
-        webbrowser.open("file://" + MAP_PATH)
+        live = "http://localhost:%s/" % os.environ.get("REELSPOTS_PORT", "8737")
+        try:
+            urllib.request.urlopen(live + "places.json", timeout=2).close()
+            webbrowser.open(live)  # the watcher is running: open the live version
+        except (OSError, ValueError):
+            webbrowser.open("file://" + MAP_PATH)
     elif a.cmd == "list":
         cmd_list(data)
     elif a.cmd == "remove":

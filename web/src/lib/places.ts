@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { Place } from "@/types"
 import { SAMPLE_PLACES } from "@/lib/sample"
 
@@ -7,6 +7,48 @@ export function loadPlaces(): Place[] {
   const baked = window.__PLACES__ ?? []
   if (!baked.length && import.meta.env.DEV) return SAMPLE_PLACES
   return baked
+}
+
+/**
+ * The places, kept up to date. When the page is served by the watcher (http://localhost:8737) it
+ * re-reads places.json every few seconds and calls onNew for spots that weren't there before, so
+ * new pins appear without a refresh. Opened as a file, it just shows the places baked in.
+ */
+export function useLivePlaces(onNew?: (added: Place[]) => void, everyMs = 5000): Place[] {
+  const [places, setPlaces] = useState<Place[]>(loadPlaces)
+  const onNewRef = useRef(onNew)
+  onNewRef.current = onNew
+  useEffect(() => {
+    if (import.meta.env.DEV || !location.protocol.startsWith("http")) return
+    let last = JSON.stringify(loadPlaces())
+    let known = new Set(loadPlaces().map((p) => p.id))
+    let stopped = false
+    const tick = async () => {
+      try {
+        const r = await fetch("places.json", { cache: "no-store" })
+        if (!r.ok) return
+        const text = await r.text()
+        if (stopped || text === last) return
+        last = text
+        const next = JSON.parse(text) as Place[]
+        const added = next.filter((p) => !known.has(p.id))
+        known = new Set(next.map((p) => p.id))
+        setPlaces(next)
+        if (added.length) onNewRef.current?.(added)
+      } catch {
+        /* watcher restarting or offline: try again next tick */
+      }
+    }
+    const id = setInterval(tick, everyMs)
+    const onVisible = () => document.visibilityState === "visible" && tick()
+    document.addEventListener("visibilitychange", onVisible)
+    return () => {
+      stopped = true
+      clearInterval(id)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
+  }, [everyMs])
+  return places
 }
 
 const EMOJI: [RegExp, string][] = [

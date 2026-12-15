@@ -7,10 +7,9 @@ import { SidePanel } from "@/components/side-panel"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { loadPlaces, useDarkMode, useIsPhone, useTried } from "@/lib/places"
+import { useDarkMode, useIsPhone, useLivePlaces, useTried } from "@/lib/places"
 import type { Place, View } from "@/types"
 
-const PLACES = loadPlaces()
 const byNewest = (a: Place, b: Place) => (b.added ?? "").localeCompare(a.added ?? "")
 
 function Empty({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }) {
@@ -27,6 +26,14 @@ export default function App() {
   const dark = useDarkMode()
   const isPhone = useIsPhone()
   const { tried, toggle } = useTried()
+  const selectRef = useRef<(p: Place) => void>(() => {})
+  const PLACES = useLivePlaces((added) => {
+    const first = added[0]
+    toast.success(added.length === 1 ? `New spot: ${first.name}` : `${added.length} new spots`, {
+      description: added.length === 1 ? first.city || "Just added from a reel" : added.map((p) => p.name).join(", "),
+      action: first.lat != null ? { label: "Show", onClick: () => selectRef.current(first) } : undefined,
+    })
+  })
   const [query, setQuery] = useState("")
   const [view, setView] = useState<View>("all")
   const [city, setCity] = useState("")
@@ -40,7 +47,7 @@ export default function App() {
     const n: Record<string, number> = {}
     PLACES.forEach((p) => p.city && (n[p.city] = (n[p.city] ?? 0) + 1))
     return Object.entries(n).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-  }, [])
+  }, [PLACES])
 
   const shown = useMemo(() => {
     const t = query.trim().toLowerCase()
@@ -50,7 +57,7 @@ export default function App() {
         (view === "all" || (view === "tried") === !!tried[p.id]) &&
         (!t || [p.name, p.cuisine, p.what_to_order, p.neighborhood, p.city, p.address, p.creator].join(" ").toLowerCase().includes(t)),
     ).sort(byNewest)
-  }, [query, city, view, tried])
+  }, [PLACES, query, city, view, tried])
 
   // Group by city when showing every city, so it reads like a travel list.
   const groups = useMemo(() => {
@@ -69,7 +76,7 @@ export default function App() {
       toggle(id)
       if (p) nowTried ? toast.success(`${p.name} marked as tried`, { description: "Nice! One more off the list 🎉" }) : toast(`${p.name} moved back to “to try”`)
     },
-    [toggle, tried],
+    [PLACES, toggle, tried],
   )
 
   const select = (p: Place) => {
@@ -81,6 +88,7 @@ export default function App() {
     setActiveId(p.id)
     mapApi.current?.focus(p.id)
   }
+  selectRef.current = select
 
   // Refit the map when the filters change (search waits until you stop typing).
   useEffect(() => {

@@ -30,8 +30,8 @@ works out which restaurant it's about and where it is, and pins it.
 
 ```mermaid
 flowchart LR
-    A["📱 iPhone<br/>Share → Save to Reel Spots"] -->|appends the link| B["☁️ iCloud Drive<br/>Shortcuts/ReelSpots/inbox.txt"]
-    B -->|syncs to your Mac| C["🐍 reelspots.py<br/>(runs in the background)"]
+    A["📱 iPhone<br/>Share → Save to Reel Spots"] -->|adds a reminder| B["✅ Reminders<br/>“Reel Spots” list"]
+    B -->|syncs to your Mac in seconds| C["🐍 reelspots.py<br/>(runs in the background)"]
     C -->|caption| D{"🤖 Claude"}
     D -->|"unclear? look at the cover picture"| D
     D -->|"still unclear? search the web"| D
@@ -39,7 +39,7 @@ flowchart LR
     E --> F["map.html<br/>open in any browser"]
 ```
 
-1. You share a reel to the **Save to Reel Spots** shortcut on your iPhone. It adds the link to a text file in iCloud Drive.
+1. You share a reel to the **Save to Reel Spots** shortcut on your iPhone. It adds the link to a **Reel Spots** list in Reminders, which syncs to your Mac within seconds. Once the place is pinned, the reminder is ticked off.
 2. On your Mac, `reelspots.py` notices the new link and fetches the post's public caption (no video is downloaded).
 3. **Claude** reads the caption and pulls out each restaurant, the city and what to order.
    - If the caption doesn't make it clear, Claude looks at the post's **cover picture** for names on screen.
@@ -78,7 +78,7 @@ Then:
 ```bash
 git clone https://github.com/julianp15/reel-spots.git ~/Code/reel-spots
 cd ~/Code/reel-spots
-python3 reelspots.py setup      # makes the iCloud inbox folder and an empty map
+python3 reelspots.py setup      # makes the "Reel Spots" Reminders list and an empty map
 python3 reelspots.py status     # should say "your Claude plan via Claude Code"
 ```
 
@@ -100,7 +100,7 @@ In the **Shortcuts** app:
 1. Tap **+** and name the shortcut **Save to Reel Spots**.
 2. Tap **ⓘ**, turn on **Show in Share Sheet**, then tap Done.
 3. In *Receive **Any** input from **Share Sheet***, tap **Any**, select only **URLs** and **Text**, and set *If there's no input* to **Get Clipboard**.
-4. Add **Append to Text File**: Text **Shortcut Input**, File Path `ReelSpots/inbox.txt`, **Make New Line** on.
+4. Add **Add New Reminder**: title **Shortcut Input**, list **Reel Spots** (run `setup` first so the list exists).
 5. Add **Show Notification** with `Saved to Reel Spots 📍`.
 
 In Instagram: **Share (paper plane) → Share…** (the square-with-arrow icon, not the row of friends), then scroll down to **Save to Reel Spots**.
@@ -115,8 +115,9 @@ If it's still missing, open the shortcut, tap **ⓘ**, check **Show in Share She
 <details>
 <summary>Add a hint when the caption doesn't name the place</summary>
 
-Add an **Ask for Input** action ("Place name? (optional)") before the *Append* step, and set its text to
-`Shortcut Input | Provided Input`. Anything after the `|` is passed to Claude as a hint.
+Add an **Ask for Input** action ("Place name? (optional)") before the *Add New Reminder* step, and put
+**Provided Input** in the reminder's **Notes**. Any text next to the link is passed to Claude as a hint.
+You can also type a hint into the reminder's notes yourself before the Mac picks it up.
 </details>
 
 ### 3. Keep it running
@@ -127,13 +128,24 @@ Add an **Ask for Input** action ("Place name? (optional)") before the *Append* s
 python3 reelspots.py watch      # or: run in this terminal, checking every 60s
 ```
 
-Bookmark `~/Code/reel-spots/map.html` and refresh it to see new spots.
+While it runs, the map is live at **http://localhost:8737**: keep it open and new spots appear by themselves
+(only your Mac can open it). You can still open `~/Code/reel-spots/map.html` directly, but then you need to refresh it.
+
+The first time the background job reads Reminders, macOS may ask whether **Python** can control
+**Reminders**: click **OK**.
+
+<details>
+<summary>Older setup: the Shortcut appends to <code>ReelSpots/inbox.txt</code> in iCloud Drive</summary>
+
+That still works, and the script reads both. But iCloud Drive can take minutes to hours to sync files
+from Shortcuts, which is why Reminders is now the default.
 
 > [!IMPORTANT]
 > macOS protects the iCloud folder the Shortcut writes to. Give **Python** Full Disk Access in
 > **System Settings → Privacy & Security → Full Disk Access** (use **+** and press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>G</kbd> to paste the path
 > `/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app`),
 > then run `./run-in-background.sh` again. The background job launches that Python directly so the permission applies.
+</details>
 
 ---
 
@@ -161,6 +173,10 @@ Copy [`.env.example`](.env.example) to `.env`. Everything is optional.
 | `REELSPOTS_RESEARCH_MODEL` | `sonnet` | model for the picture and web-search passes |
 | `REELSPOTS_WEB_SEARCH` | `on` | `off` skips the web-search pass |
 | `REELSPOTS_IMAGES` | `on` | `off` skips looking at the cover picture |
+| `REELSPOTS_REMINDERS` | `on` | `off` stops reading the Reminders list |
+| `REELSPOTS_REMINDERS_LIST` | `Reel Spots` | name of the Reminders list to read |
+| `REELSPOTS_PORT` | `8737` | port for the live map |
+| `REELSPOTS_SERVE` | `on` | `off` turns the live map off |
 | `REELSPOTS_BACKEND` | Claude Code | `api` uses `ANTHROPIC_API_KEY` instead of your plan |
 
 ## How it handles tricky reels
@@ -223,9 +239,9 @@ reel-spots/
 
 | Problem | Fix |
 |---|---|
-| Log says `Operation not permitted` | give Python Full Disk Access (see Setup step 3), then `./run-in-background.sh` |
-| Log says `Resource deadlock avoided` | iCloud hadn't downloaded the inbox yet. The script now asks iCloud to fetch it, so this clears itself |
-| A link was saved but nothing shows up | open the Files app on the iPhone to nudge iCloud, then check `python3 reelspots.py status` |
+| A link was saved but nothing shows up | check the reminder is in the **Reel Spots** list on your Mac, then run `python3 reelspots.py status` |
+| Log says `Not allowed to read Reminders` | **System Settings → Privacy & Security → Automation** → turn on **Reminders** under Python |
+| Log says `Operation not permitted` (old inbox file) | give Python Full Disk Access (see Setup step 3), then `./run-in-background.sh` |
 | Map is blank or grey | you're offline, or the tile server is down. Pins still show |
 | "Claude Code: … login" | run `claude` once in Terminal and sign in |
 
