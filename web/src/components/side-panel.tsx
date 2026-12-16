@@ -23,6 +23,7 @@ interface Props {
   onCity: (c: string) => void
   collapsed: boolean
   onToggleCollapsed: () => void
+  headerAction?: ReactNode
   children: ReactNode
 }
 
@@ -37,7 +38,7 @@ function Stat({ value, label, children, className }: { value: number; label: str
 }
 
 export const SidePanel = forwardRef<HTMLInputElement, Props>(function SidePanel(
-  { total, triedCount, cities, query, onQuery, view, onView, city, onCity, collapsed, onToggleCollapsed, children },
+  { total, triedCount, cities, query, onQuery, view, onView, city, onCity, collapsed, onToggleCollapsed, headerAction, children },
   searchRef,
 ) {
   const left = total - triedCount
@@ -66,6 +67,7 @@ export const SidePanel = forwardRef<HTMLInputElement, Props>(function SidePanel(
               {total ? `${left} spot${left === 1 ? "" : "s"} left to try` : "Places you saved from reels"}
             </p>
           </div>
+          {headerAction && <div className="ml-auto flex items-center gap-1">{headerAction}</div>}
         </div>
         <div className="hidden gap-2 md:flex">
           <Stat value={total} label="saved" />

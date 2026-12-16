@@ -17,10 +17,14 @@ Commands:
   python3 reelspots.py list               print everything on the map
   python3 reelspots.py remove "Name"      take a place off the map
   python3 reelspots.py status             show which inboxes are found and any failed links
+  python3 reelspots.py cloud login        connect to your map on the Reel Spots website (paste your key)
+  python3 reelspots.py cloud sync         send all your places to the website now
+  python3 reelspots.py cloud logout       stop sending places to the website
 """
 import argparse
 import datetime
 import errno
+import getpass
 import html
 import json
 import os
@@ -68,6 +72,11 @@ MAX_ATTEMPTS = 3
 # iCloud within seconds (iCloud Drive files from Shortcuts can take hours). Set
 # REELSPOTS_REMINDERS=off to stop reading it, or REELSPOTS_REMINDERS_LIST to use another list name.
 REMINDERS_LIST = "Reel Spots"
+
+# Optional: the hosted website, where each person signs in and sees the map their own Mac fills in.
+# Your personal key (made on the website) is kept in CLOUD_KEY_PATH, readable only by you.
+CLOUD_URL = "https://reelspots.julianpatterson.dev"
+CLOUD_KEY_PATH = os.path.expanduser("~/.config/reelspots/cloud_key")
 
 URL_RE = re.compile(r"https?://[^\s|<>\"']+")
 IG_RE = re.compile(r"instagram\.com/(?:[\w.]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]+)")
@@ -837,7 +846,92 @@ def run_once(data):
     complete_reminders(finished)
     if changed or not os.path.exists(MAP_PATH):
         build_map(data)
+    if changed:
+        cloud_sync(data)
     return changed
+
+
+# ---------------------------------------------------------------------- website (optional)
+
+def cloud_url():
+    return os.environ.get("REELSPOTS_CLOUD_URL", CLOUD_URL).rstrip("/")
+
+
+def cloud_key():
+    key = os.environ.get("REELSPOTS_CLOUD_KEY", "").strip()
+    if not key and os.path.exists(CLOUD_KEY_PATH):
+        with open(CLOUD_KEY_PATH, encoding="utf-8") as f:
+            key = f.read().strip()
+    return key
+
+
+def cloud_post(places, key):
+    """Sends the full list of places to the website. Returns its reply (a dict); raises on failure."""
+    body = json.dumps({"places": places}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(cloud_url() + "/api/places", data=body, method="POST", headers={
+        "Authorization": "Bearer " + key,
+        "Content-Type": "application/json",
+        "User-Agent": APP_UA,
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode("utf-8")).get("error") or e.reason
+        except (ValueError, OSError):
+            msg = e.reason
+        raise RuntimeError("%s (HTTP %s)" % (msg, e.code)) from None
+
+
+def cloud_sync(data, quiet=False):
+    """Mirrors your places to the website, if you've connected it. Never stops the script."""
+    key = cloud_key()
+    if not key:
+        return False
+    try:
+        r = cloud_post(data["places"], key)
+        _reminders_warned.discard("cloud")  # warn again if it breaks later
+        if not quiet or r.get("changed") or r.get("removed"):
+            log("Website: %s place(s) synced (%s updated, %s removed)." % (r.get("total"), r.get("changed"), r.get("removed")))
+        return True
+    except (OSError, RuntimeError, ValueError) as e:
+        _warn_once("cloud", "Couldn't reach the Reel Spots website: %s. Will retry next time." % e)
+        return False
+
+
+def cmd_cloud(data, args):
+    sub = args[0] if args else "status"
+    if sub == "login":
+        print("Open %s, sign in, click the laptop icon and make your key." % cloud_url())
+        key = getpass.getpass("Paste your key (it stays hidden): ").strip()
+        if not re.fullmatch(r"rs_[A-Za-z0-9_-]{20,100}", key):
+            sys.exit("That doesn't look like a Reel Spots key (they start with rs_).")
+        try:
+            r = cloud_post(data["places"], key)
+        except (OSError, RuntimeError, ValueError) as e:
+            sys.exit("The website didn't accept it: %s" % e)
+        os.makedirs(os.path.dirname(CLOUD_KEY_PATH), mode=0o700, exist_ok=True)
+        fd = os.open(CLOUD_KEY_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(key + "\n")
+        os.chmod(CLOUD_KEY_PATH, 0o600)
+        print("Connected. %d place(s) are on your map at %s" % (r.get("total", 0), cloud_url()))
+        print("New reels will show up there automatically while the watcher runs.")
+    elif sub == "sync":
+        if not cloud_key():
+            sys.exit("Not connected yet. Run: python3 reelspots.py cloud login")
+        if not cloud_sync(data):
+            sys.exit(1)
+    elif sub == "logout":
+        if os.path.exists(CLOUD_KEY_PATH):
+            os.remove(CLOUD_KEY_PATH)
+        print("Disconnected. Your places stay on the website until you delete them there.")
+    elif sub == "status":
+        print("Website: %s" % cloud_url())
+        print("Connected: %s" % ("yes" if cloud_key() else "no (run: python3 reelspots.py cloud login)"))
+    else:
+        sys.exit("usage: reelspots.py cloud [login|sync|logout|status]")
 
 
 # ---------------------------------------------------------------------- map
@@ -984,7 +1078,7 @@ def main():
     load_env()
     ap = argparse.ArgumentParser(description="Reel Spots")
     ap.add_argument("cmd", nargs="?", default="run",
-                    choices=["run", "watch", "add", "map", "list", "remove", "status", "setup"])
+                    choices=["run", "watch", "add", "map", "list", "remove", "status", "setup", "cloud"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--every", type=int, default=60, help="seconds between checks in watch mode")
     a = ap.parse_args()
@@ -1001,6 +1095,7 @@ def main():
         if not os.path.exists(MAP_PATH):
             build_map(data)
         serve_map()
+        cloud_sync(data, quiet=True)
         while True:
             try:
                 run_once(data)
@@ -1013,6 +1108,7 @@ def main():
         process_link(data, a.args[0], " ".join(a.args[1:]), force=True)
         save_data(data)
         build_map(data)
+        cloud_sync(data)
     elif a.cmd == "map":
         build_map(data)
         live = "http://localhost:%s/" % os.environ.get("REELSPOTS_PORT", "8737")
@@ -1027,8 +1123,12 @@ def main():
         if not a.args:
             sys.exit("usage: reelspots.py remove \"Place name\"")
         cmd_remove(data, " ".join(a.args))
+        cloud_sync(data)
     elif a.cmd == "status":
         cmd_status(data)
+        print("Website: %s" % ("connected (%s)" % cloud_url() if cloud_key() else "not connected"))
+    elif a.cmd == "cloud":
+        cmd_cloud(data, a.args)
 
 
 if __name__ == "__main__":

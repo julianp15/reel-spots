@@ -159,9 +159,44 @@ from Shortcuts, which is why Reminders is now the default.
 | `python3 reelspots.py list` | print all saved places |
 | `python3 reelspots.py remove "Place Name"` | take a place off the map |
 | `python3 reelspots.py status` | check the inboxes, Claude Code and failed links |
+| `python3 reelspots.py cloud login` | connect to your map on the website (see below) |
+| `python3 reelspots.py cloud sync` / `logout` | send everything to the website now / stop sending |
 
 Your places live in `data/places.json`, plain JSON you can edit by hand (then run `python3 reelspots.py map`).
-"Tried" ticks are saved in your browser.
+"Tried" ticks are saved in your browser (or, on the website, in your account).
+
+## Your map on the web (optional)
+
+Want your map on your phone, anywhere? Sign in at **[reelspots.julianpatterson.dev](https://reelspots.julianpatterson.dev)**
+and you get your own private map that your Mac keeps filled in.
+
+1. Sign in (Google or email). A **Connect your Mac** window opens.
+2. Click **Make my key** and copy it. It's shown once; treat it like a password.
+3. In the reel-spots folder run `python3 reelspots.py cloud login` and paste the key.
+
+From then on the watcher sends your places to the website after every new reel, and "tried" ticks you make on the
+website sync across your devices. Your Mac still does all the work (Instagram, Claude, geocoding), so the website
+never sees your Claude plan or touches Instagram. The key is kept in `~/.config/reelspots/cloud_key`, readable only by you.
+
+<details>
+<summary>How the website is built</summary>
+
+The same React app in `web/` builds two ways: `npm run build` makes the one-file local map, and
+`npm run build:cloud` makes the hosted site (`dist-cloud/`). On Vercel it's paired with four small
+API routes in [`web/api/`](web/api/):
+
+| Route | Who calls it | What it does |
+|---|---|---|
+| `GET /api/places` | the website (Clerk sign-in) | your places and "tried" ticks |
+| `POST /api/places` | your Mac (personal key) | replaces your places with the list sent; an empty list is ignored |
+| `POST /api/tried` | the website | ticks a place on or off |
+| `GET`/`POST /api/key` | the website | shows your key's details / makes a new key (the old one stops working) |
+| `DELETE /api/me` | the website | deletes all your places and your key |
+
+Sign-in is [Clerk](https://clerk.com); data is in [Neon](https://neon.tech) Postgres, one row per place, keyed by user.
+Keys are stored only as SHA-256 hashes, and everything the script sends is checked and trimmed to known fields.
+
+</details>
 
 ## Settings
 
@@ -178,6 +213,7 @@ Copy [`.env.example`](.env.example) to `.env`. Everything is optional.
 | `REELSPOTS_PORT` | `8737` | port for the live map |
 | `REELSPOTS_SERVE` | `on` | `off` turns the live map off |
 | `REELSPOTS_BACKEND` | Claude Code | `api` uses `ANTHROPIC_API_KEY` instead of your plan |
+| `REELSPOTS_CLOUD_URL` | `https://reelspots.julianpatterson.dev` | website to sync to (if you run your own copy) |
 
 ## How it handles tricky reels
 
@@ -192,7 +228,7 @@ Copy [`.env.example`](.env.example) to `.env`. Everything is optional.
 
 ## Privacy and safety
 
-- **Nothing leaves your Mac except:** the Instagram page fetch, the Claude request, the map tiles (Esri) and the address lookup (OpenStreetMap Nominatim).
+- **Nothing leaves your Mac except:** the Instagram page fetch, the Claude request, the map tiles (Esri) and the address lookup (OpenStreetMap Nominatim). If you connect the website, your list of places is sent there too, and only you can see it.
 - Claude runs with **no access to your files or tools**. The web-search pass can use web search only; the picture pass has no tools at all. Captions are written by strangers, so they are treated as clues, never instructions.
 - No Instagram login, no scraping behind logins, no video downloads.
 - `data/`, `logs/`, `map.html` and `.env` are git-ignored, so your places and any keys never end up in the repo.
@@ -225,7 +261,9 @@ reel-spots/
 ├── .env.example            # optional settings
 ├── docs/                   # screenshots + demo data
 └── web/                    # map UI source (React, shadcn/ui, Tailwind, Leaflet)
+    ├── api/                # the website's API routes (Vercel Functions)
     └── src/
+        ├── cloud/                      # the website: sign-in, map from the API, "Connect your Mac"
         ├── App.tsx                     # layout, filters, state
         ├── components/place-map.tsx    # Leaflet map, emoji pins, popups
         ├── components/side-panel.tsx   # header, stats, search, tabs, city filter

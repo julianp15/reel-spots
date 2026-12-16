@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { MaximizeIcon, MinusIcon, PlusIcon, SearchXIcon, TrophyIcon, UtensilsCrossedIcon } from "lucide-react"
 import { toast } from "sonner"
 import { PlaceCard } from "@/components/place-card"
@@ -7,7 +7,7 @@ import { SidePanel } from "@/components/side-panel"
 import { Button } from "@/components/ui/button"
 import { Toaster } from "@/components/ui/sonner"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { useDarkMode, useIsPhone, useLivePlaces, useTried } from "@/lib/places"
+import { useDarkMode, useIsPhone } from "@/lib/places"
 import type { Place, View } from "@/types"
 
 const byNewest = (a: Place, b: Place) => (b.added ?? "").localeCompare(a.added ?? "")
@@ -22,18 +22,37 @@ function Empty({ icon, title, children }: { icon: React.ReactNode; title: string
   )
 }
 
-export default function App() {
+export interface AppProps {
+  places: Place[]
+  /** Place id -> when it was ticked as tried. */
+  tried: Record<string, string>
+  onToggle: (id: string) => void
+  /** Extra buttons for the top of the side panel (the cloud version puts the account menu here). */
+  headerAction?: ReactNode
+  /** What to show when there are no places at all. */
+  emptyHint?: ReactNode
+}
+
+export default function App({ places: PLACES, tried, onToggle: toggle, headerAction, emptyHint }: AppProps) {
   const dark = useDarkMode()
   const isPhone = useIsPhone()
-  const { tried, toggle } = useTried()
   const selectRef = useRef<(p: Place) => void>(() => {})
-  const PLACES = useLivePlaces((added) => {
+
+  // Pop up a toast when places appear that weren't there before (not on the first load).
+  const known = useRef<Set<string> | null>(null)
+  useEffect(() => {
+    const ids = new Set(PLACES.map((p) => p.id))
+    const before = known.current
+    known.current = ids
+    if (!before || !before.size) return
+    const added = PLACES.filter((p) => !before.has(p.id))
+    if (!added.length) return
     const first = added[0]
     toast.success(added.length === 1 ? `New spot: ${first.name}` : `${added.length} new spots`, {
       description: added.length === 1 ? first.city || "Just added from a reel" : added.map((p) => p.name).join(", "),
       action: first.lat != null ? { label: "Show", onClick: () => selectRef.current(first) } : undefined,
     })
-  })
+  }, [PLACES])
   const [query, setQuery] = useState("")
   const [view, setView] = useState<View>("all")
   const [city, setCity] = useState("")
@@ -156,10 +175,11 @@ export default function App() {
         onCity={setCity}
         collapsed={collapsed}
         onToggleCollapsed={() => setCollapsed((c) => !c)}
+        headerAction={headerAction}
       >
         {!PLACES.length ? (
           <Empty icon={<UtensilsCrossedIcon className="size-5" />} title="No spots yet">
-            Share a food reel to your “Save to Reel Spots” shortcut and it'll show up here.
+            {emptyHint ?? "Share a food reel to your “Save to Reel Spots” shortcut and it'll show up here."}
           </Empty>
         ) : !shown.length ? (
           view === "todo" && !query ? (
