@@ -73,14 +73,17 @@ curl -fsSL https://claude.ai/install.sh | bash
 claude            # pick "Claude account with subscription", sign in, then /exit
 ```
 
-Then:
+Then run setup. It walks you through everything:
 
 ```bash
-git clone https://github.com/julianp15/reel-spots.git ~/Code/reel-spots
-cd ~/Code/reel-spots
-python3 reelspots.py setup      # makes the "Reel Spots" Reminders list and an empty map
-python3 reelspots.py status     # should say "your Claude plan via Claude Code"
+git clone https://github.com/julianp15/reel-spots.git ~/reel-spots
+cd ~/reel-spots && python3 reelspots.py setup
 ```
+
+Setup checks Claude Code and tests it on a sample caption, makes the **Reel Spots** Reminders list,
+offers to put your map on the [website](https://reelspots.julianpatterson.dev) (your browser opens; you
+sign in and click **Approve**, no keys to copy), and starts the background job. It's safe to run again
+any time: it skips what's done and fixes what isn't.
 
 Try it with any food reel:
 
@@ -93,7 +96,14 @@ python3 reelspots.py map        # opens the map
 > If `ANTHROPIC_API_KEY` is set in your shell, Claude Code would bill the API instead of your plan.
 > The script removes that variable before it calls Claude Code, but you can also remove it from `~/.zshrc`.
 
-### 2. iPhone Shortcut (3 minutes)
+### 2. iPhone Shortcut (1 minute)
+
+On your iPhone, open **[Save to Reel Spots](https://www.icloud.com/shortcuts/078462fa05814c6b95f78e5984c99993)** and tap **Add Shortcut**. It adds each shared link
+to the **Reel Spots** Reminders list (`setup` makes that list on your Mac; it syncs to your phone through iCloud).
+If the shortcut asks which list to use, pick **Reel Spots**.
+
+<details>
+<summary>Or build it yourself</summary>
 
 In the **Shortcuts** app:
 
@@ -102,6 +112,7 @@ In the **Shortcuts** app:
 3. In *Receive **Any** input from **Share Sheet***, tap **Any**, select only **URLs** and **Text**, and set *If there's no input* to **Get Clipboard**.
 4. Add **Add New Reminder**: title **Shortcut Input**, list **Reel Spots** (run `setup` first so the list exists).
 5. Add **Show Notification** with `Saved to Reel Spots 📍`.
+</details>
 
 In Instagram: **Share (paper plane) → Share…** (the square-with-arrow icon, not the row of friends), then scroll down to **Save to Reel Spots**.
 
@@ -121,6 +132,8 @@ You can also type a hint into the reminder's notes yourself before the Mac picks
 </details>
 
 ### 3. Keep it running
+
+Setup already did this if you said yes. To do it by hand:
 
 ```bash
 ./run-in-background.sh          # starts at login and runs silently
@@ -167,12 +180,15 @@ Your places live in `data/places.json`, plain JSON you can edit by hand (then ru
 
 ## Your map on the web (optional)
 
-Want your map on your phone, anywhere? Sign in at **[reelspots.julianpatterson.dev](https://reelspots.julianpatterson.dev)**
-and you get your own private map that your Mac keeps filled in.
+Want your map on your phone, anywhere? `setup` offers this, or run `python3 reelspots.py cloud login`:
+your browser opens **[reelspots.julianpatterson.dev](https://reelspots.julianpatterson.dev)**, you sign in,
+check the code matches the one in Terminal, and click **Approve**. You get your own private map that your Mac keeps filled in.
 
-1. Sign in (Google or email). A **Connect your Mac** window opens.
-2. Click **Make my key** and copy it. It's shown once; treat it like a password.
-3. In the reel-spots folder run `python3 reelspots.py cloud login` and paste the key.
+Prefer a key? On the website click the laptop icon, then **Connect with a key instead**:
+
+1. Sign in (Google or email).
+2. Click **Make a key** and copy it. It's shown once; treat it like a password.
+3. In the reel-spots folder run `python3 reelspots.py cloud login --paste` and paste the key.
 
 From then on the watcher sends your places to the website after every new reel, and "tried" ticks you make on the
 website sync across your devices. Your Mac still does all the work (Instagram, Claude, geocoding), so the website
@@ -191,6 +207,9 @@ API routes in [`web/api/`](web/api/):
 | `POST /api/places` | your Mac (personal key) | replaces your places with the list sent; an empty list is ignored |
 | `POST /api/tried` | the website | ticks a place on or off |
 | `GET`/`POST /api/key` | the website | shows your key's details / makes a new key (the old one stops working) |
+| `POST /api/device/start` | your Mac | starts "Approve this Mac": a short code to show, a secret to poll with |
+| `POST /api/device/approve` | the website | you clicked Approve: makes a key for that Mac |
+| `POST /api/device/poll` | your Mac | collects that key, once (codes expire after 10 minutes) |
 | `DELETE /api/me` | the website | deletes all your places and your key |
 
 Sign-in is [Clerk](https://clerk.com); data is in [Neon](https://neon.tech) Postgres, one row per place, keyed by user.

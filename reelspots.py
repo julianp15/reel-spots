@@ -9,7 +9,7 @@ it's about, geocodes them with OpenStreetMap, and rebuilds map.html.
 Standard library only - no pip installs needed.
 
 Commands:
-  python3 reelspots.py setup              create .env, Reminders list, iCloud inbox folder, data file
+  python3 reelspots.py setup              guided setup: checks Claude, Reminders, website, background job
   python3 reelspots.py                    process new links once and rebuild the map
   python3 reelspots.py watch [--every 60] keep checking for new links (live map at http://localhost:8737)
   python3 reelspots.py add URL ["note"]   add one reel now (note = hint, e.g. "Owamni Minneapolis")
@@ -17,7 +17,7 @@ Commands:
   python3 reelspots.py list               print everything on the map
   python3 reelspots.py remove "Name"      take a place off the map
   python3 reelspots.py status             show which inboxes are found and any failed links
-  python3 reelspots.py cloud login        connect to your map on the Reel Spots website (paste your key)
+  python3 reelspots.py cloud login        connect to your map on the website (you click Approve in the browser)
   python3 reelspots.py cloud sync         send all your places to the website now
   python3 reelspots.py cloud logout       stop sending places to the website
 """
@@ -77,6 +77,8 @@ REMINDERS_LIST = "Reel Spots"
 # Your personal key (made on the website) is kept in CLOUD_KEY_PATH, readable only by you.
 CLOUD_URL = "https://reelspots.julianpatterson.dev"
 CLOUD_KEY_PATH = os.path.expanduser("~/.config/reelspots/cloud_key")
+# The ready-made iPhone Shortcut: shared links go into the "Reel Spots" Reminders list.
+SHORTCUT_URL = "https://www.icloud.com/shortcuts/078462fa05814c6b95f78e5984c99993"
 
 URL_RE = re.compile(r"https?://[^\s|<>\"']+")
 IG_RE = re.compile(r"instagram\.com/(?:[\w.]+/)?(?:reels?|p|tv)/([A-Za-z0-9_-]+)")
@@ -865,23 +867,66 @@ def cloud_key():
     return key
 
 
-def cloud_post(places, key):
-    """Sends the full list of places to the website. Returns its reply (a dict); raises on failure."""
-    body = json.dumps({"places": places}, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(cloud_url() + "/api/places", data=body, method="POST", headers={
-        "Authorization": "Bearer " + key,
-        "Content-Type": "application/json",
-        "User-Agent": APP_UA,
-    })
+class CloudError(RuntimeError):
+    def __init__(self, msg, status=None):
+        super().__init__(msg)
+        self.status = status
+
+
+def cloud_api(path, body, key=None, timeout=30):
+    """POSTs JSON to the website and returns its JSON reply. Raises CloudError on failure."""
+    headers = {"Content-Type": "application/json", "User-Agent": APP_UA}
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    req = urllib.request.Request(cloud_url() + path, method="POST", headers=headers,
+                                 data=json.dumps(body, ensure_ascii=False).encode("utf-8"))
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read().decode("utf-8") or "{}")
     except urllib.error.HTTPError as e:
         try:
             msg = json.loads(e.read().decode("utf-8")).get("error") or e.reason
         except (ValueError, OSError):
             msg = e.reason
-        raise RuntimeError("%s (HTTP %s)" % (msg, e.code)) from None
+        raise CloudError("%s (HTTP %s)" % (msg, e.code), e.code) from None
+    except (OSError, ValueError) as e:
+        raise CloudError("couldn't reach %s: %s" % (cloud_url(), e)) from None
+
+
+def cloud_post(places, key):
+    """Sends the full list of places to the website. Returns its reply (a dict)."""
+    return cloud_api("/api/places", {"places": places}, key=key)
+
+
+def save_cloud_key(key):
+    os.makedirs(os.path.dirname(CLOUD_KEY_PATH), mode=0o700, exist_ok=True)
+    fd = os.open(CLOUD_KEY_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(key + "\n")
+    os.chmod(CLOUD_KEY_PATH, 0o600)
+
+
+def device_login(indent=""):
+    """Connects this Mac by opening the website, where you sign in and click Approve.
+    Returns the new key. No key is ever shown or copied."""
+    start = cloud_api("/api/device/start", {})
+    code, secret, url = start["code"], start["secret"], start["url"]
+    print("%sOpening the website in your browser..." % indent)
+    print("%sSign in, check the code says  %s  and click Approve." % (indent, code))
+    print("%s(If nothing opens, go to %s )" % (indent, url))
+    webbrowser.open(url)
+    deadline = time.time() + int(start.get("expires_in", 600))
+    while time.time() < deadline:
+        time.sleep(int(start.get("interval", 3)))
+        try:
+            r = cloud_api("/api/device/poll", {"secret": secret})
+        except CloudError as e:
+            if e.status in (400, 410):
+                raise
+            continue  # network blip: keep waiting
+        if r.get("status") == "approved" and r.get("key"):
+            return r["key"]
+    raise CloudError("nobody clicked Approve within 10 minutes")
 
 
 def cloud_sync(data, quiet=False):
@@ -895,27 +940,29 @@ def cloud_sync(data, quiet=False):
         if not quiet or r.get("changed") or r.get("removed"):
             log("Website: %s place(s) synced (%s updated, %s removed)." % (r.get("total"), r.get("changed"), r.get("removed")))
         return True
-    except (OSError, RuntimeError, ValueError) as e:
+    except CloudError as e:
         _warn_once("cloud", "Couldn't reach the Reel Spots website: %s. Will retry next time." % e)
         return False
 
 
-def cmd_cloud(data, args):
+def cmd_cloud(data, args, paste=False):
     sub = args[0] if args else "status"
     if sub == "login":
-        print("Open %s, sign in, click the laptop icon and make your key." % cloud_url())
-        key = getpass.getpass("Paste your key (it stays hidden): ").strip()
-        if not re.fullmatch(r"rs_[A-Za-z0-9_-]{20,100}", key):
-            sys.exit("That doesn't look like a Reel Spots key (they start with rs_).")
+        if paste:
+            print("Open %s, sign in, click the laptop icon and make a key." % cloud_url())
+            key = getpass.getpass("Paste your key (it stays hidden): ").strip()
+            if not re.fullmatch(r"rs_[A-Za-z0-9_-]{20,100}", key):
+                sys.exit("That doesn't look like a Reel Spots key (they start with rs_).")
+        else:
+            try:
+                key = device_login()
+            except CloudError as e:
+                sys.exit("Couldn't connect: %s" % e)
         try:
             r = cloud_post(data["places"], key)
-        except (OSError, RuntimeError, ValueError) as e:
+        except CloudError as e:
             sys.exit("The website didn't accept it: %s" % e)
-        os.makedirs(os.path.dirname(CLOUD_KEY_PATH), mode=0o700, exist_ok=True)
-        fd = os.open(CLOUD_KEY_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(key + "\n")
-        os.chmod(CLOUD_KEY_PATH, 0o600)
+        save_cloud_key(key)
         print("Connected. %d place(s) are on your map at %s" % (r.get("total", 0), cloud_url()))
         print("New reels will show up there automatically while the watcher runs.")
     elif sub == "sync":
@@ -1003,18 +1050,67 @@ def serve_map():
 
 # ----------------------------------------------------------------- commands
 
+SETUP_TEST_CAPTION = ("Finally tried the al pastor tacos at La Taqueria on Mission St in San Francisco. "
+                      "Worth the line! 🌮 #sanfrancisco #tacos")
+
+
+def _ask(question, default=True):
+    """Yes/no question. Without a terminal (e.g. run from a script) it takes the default."""
+    if not sys.stdin.isatty():
+        return default
+    hint = "[Y/n]" if default else "[y/N]"
+    try:
+        ans = input("  ? %s %s " % (question, hint)).strip().lower()
+    except EOFError:
+        return default
+    return default if not ans else ans.startswith("y")
+
+
+def _step(ok, msg, more=()):
+    print("%s %s" % ("\u2713" if ok else ("\u2717" if ok is False else "\u2022"), msg))
+    for line in more:
+        print("    " + line)
+
+
+def _watcher_running():
+    try:
+        out = subprocess.run(["launchctl", "list"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "com.reelspots.watch" in out
+
+
 def cmd_setup():
+    """Guided setup. Safe to run again: it skips what's done and fixes what isn't."""
+    print("\nReel Spots setup\n")
     if not os.path.exists(ENV_PATH):
         with open(ENV_PATH, "w") as f:
             f.write("# By default Reel Spots uses your Claude plan through Claude Code - nothing needed here.\n"
                     "# To use an API key instead, set REELSPOTS_BACKEND=api and fill in the key.\n"
                     "# REELSPOTS_BACKEND=api\n# ANTHROPIC_API_KEY=\n")
-    exe = find_claude_cli()
-    if exe:
-        print("Found Claude Code at %s - Reel Spots will use your Claude plan." % exe)
+
+    # 1. Claude
+    if backend() == "claude-cli":
+        _step(True, "Claude Code: found (%s). Reel Spots will use your Claude plan." % find_claude_cli())
+    elif os.environ.get("ANTHROPIC_API_KEY"):
+        _step(True, "Claude: using your API key from .env.")
     else:
-        print("Claude Code isn't installed yet. Install it, run `claude` once and sign in (README step 1).")
-    made = False
+        _step(False, "Claude Code isn't installed. Install it, sign in, then run setup again:",
+              ["curl -fsSL https://claude.ai/install.sh | bash",
+               "claude          (choose your Claude account, sign in, then type /exit)"])
+        return 1
+
+    # 2. Reminders list the iPhone Shortcut saves into
+    if reminders_enabled():
+        res = make_reminders_list()
+        if res in ("made", "exists"):
+            _step(True, "Reminders: the \"%s\" list %s (it syncs to your iPhone)." %
+                  (reminders_list(), "was created" if res == "made" else "is ready"))
+        else:
+            _step(False, "Reminders: couldn't make the \"%s\" list: %s" % (reminders_list(), res),
+                  ["If macOS asked whether Terminal can control Reminders, click OK and run setup again.",
+                   "Or allow it in System Settings > Privacy & Security > Automation."])
+    # Older setups used an inbox file in iCloud Drive; keep it working quietly.
     for base in (SHORTCUTS_ICLOUD, ICLOUD_DRIVE):
         if os.path.isdir(base):
             folder = os.path.join(base, "ReelSpots")
@@ -1022,21 +1118,57 @@ def cmd_setup():
             inbox = os.path.join(folder, "inbox.txt")
             if not os.path.exists(inbox):
                 open(inbox, "a").close()
-            print("Inbox ready: %s" % inbox)
-            made = True
             break
-    if not made:
-        print("Couldn't find iCloud Drive's Shortcuts folder yet - run the Shortcut once from your "
-              "phone (it creates it), then run setup again. You can test with ./inbox.txt meanwhile.")
-    if reminders_enabled():
-        res = make_reminders_list()
-        if res in ("made", "exists"):
-            print("Reminders list \"%s\" %s." % (reminders_list(), "created" if res == "made" else "is ready"))
+
+    # 3. A quick test, so a sign-in problem shows up now rather than on your first reel
+    print("\u2022 Testing Claude with a sample caption (a few seconds)...")
+    try:
+        found = [p.get("name") for p in claude_extract(SETUP_TEST_CAPTION, "https://example.com/setup-test", "")
+                 .get("places", []) if p.get("name")]
+        if found:
+            _step(True, "Test: Claude read the caption and found \"%s\". It works." % found[0])
         else:
-            print("Couldn't set up the Reminders list: %s" % res)
+            _step(None, "Test: Claude answered but didn't name a place. It should still work on real reels.")
+    except Exception as e:  # any failure here is worth reporting, not crashing on
+        _step(False, "Test: Claude didn't answer: %s" % e,
+              ["Run `claude` once and sign in, then run setup again."])
+
     data = load_data()
     save_data(data)
     build_map(data)
+
+    # 4. The website (optional)
+    if cloud_key() and cloud_sync(data, quiet=True):
+        _step(True, "Website: connected (%s)." % cloud_url())
+    elif _ask("Also show your map on the website (%s)?" % cloud_url().split("//")[-1]):
+        try:
+            key = device_login(indent="    ")
+            cloud_post(data["places"], key)
+            save_cloud_key(key)
+            _step(True, "Website: connected. Your places are at %s" % cloud_url())
+        except CloudError as e:
+            _step(False, "Website: couldn't connect: %s" % e, ["Try again later with: python3 reelspots.py cloud login"])
+    else:
+        _step(None, "Website: skipped. Connect any time with: python3 reelspots.py cloud login")
+
+    # 5. Background job
+    if _ask("Keep Reel Spots running in the background (starts when you log in)?"):
+        r = subprocess.run(["bash", os.path.join(ROOT, "run-in-background.sh")], capture_output=True, text=True)
+        if r.returncode == 0:
+            _step(True, "Background: running. Your live map is at http://localhost:%s" %
+                  os.environ.get("REELSPOTS_PORT", "8737"),
+                  ["The first time it reads Reminders, macOS may ask if Python can control Reminders: click OK."])
+        else:
+            _step(False, "Background: couldn't start it: %s" % (r.stderr or r.stdout).strip()[-300:])
+    elif not _watcher_running():
+        _step(None, "Background: not running. Start it any time with: ./run-in-background.sh")
+
+    # 6. The phone
+    print("\nLast step, on your iPhone:")
+    print("  1. Open %s and tap \"Add Shortcut\"." % SHORTCUT_URL)
+    print("  2. In Instagram: Share (paper plane) > Share... > Save to Reel Spots.")
+    print("  Your Mac picks it up within a minute.\n")
+    return 0
 
 
 def cmd_status(data):
@@ -1081,10 +1213,11 @@ def main():
                     choices=["run", "watch", "add", "map", "list", "remove", "status", "setup", "cloud"])
     ap.add_argument("args", nargs="*")
     ap.add_argument("--every", type=int, default=60, help="seconds between checks in watch mode")
+    ap.add_argument("--paste", action="store_true", help="cloud login: paste a key instead of approving in the browser")
     a = ap.parse_args()
 
     if a.cmd == "setup":
-        return cmd_setup()
+        sys.exit(cmd_setup())
     data = load_data()
 
     if a.cmd == "run":
@@ -1128,7 +1261,7 @@ def main():
         cmd_status(data)
         print("Website: %s" % ("connected (%s)" % cloud_url() if cloud_key() else "not connected"))
     elif a.cmd == "cloud":
-        cmd_cloud(data, a.args)
+        cmd_cloud(data, a.args, paste=a.paste)
 
 
 if __name__ == "__main__":

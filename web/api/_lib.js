@@ -5,7 +5,7 @@
 //   - a user's Mac running reelspots.py:  "Authorization: Bearer rs_<personal key>"
 // Personal keys are stored only as a SHA-256 hash, so a database leak doesn't leak working keys.
 
-import { createHash, randomBytes } from "node:crypto"
+import { createHash, randomBytes, randomInt } from "node:crypto"
 import { verifyToken } from "@clerk/backend"
 import { neon } from "@neondatabase/serverless"
 
@@ -23,6 +23,14 @@ export function schema() {
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now(),
       PRIMARY KEY (user_id, id)
+    )`
+    await sql`CREATE TABLE IF NOT EXISTS device_codes (
+      code        text        PRIMARY KEY,
+      secret_hash text        NOT NULL UNIQUE,
+      user_id     text,
+      key         text,
+      created_at  timestamptz NOT NULL DEFAULT now(),
+      expires_at  timestamptz NOT NULL
     )`
     await sql`CREATE TABLE IF NOT EXISTS api_keys (
       hash         text        PRIMARY KEY,
@@ -48,7 +56,7 @@ function bearer(req) {
   return h.startsWith("Bearer ") ? h.slice(7).trim() : ""
 }
 
-const sha256 = (s) => createHash("sha256").update(s).digest("hex")
+export const sha256 = (s) => createHash("sha256").update(s).digest("hex")
 
 /** The signed-in website user's id, or null. */
 export async function sessionUser(req) {
@@ -77,6 +85,25 @@ export async function newKey(userId) {
   await sql`INSERT INTO api_keys (hash, user_id, prefix) VALUES (${sha256(key)}, ${userId}, ${key.slice(0, 7)})`
   return key
 }
+
+// ------------------------------------------------------------ "Approve this Mac" sign-in
+//
+// 1. The script calls /api/device/start and gets a short code (shown to the person) and a long
+//    secret (kept by the script). It opens /?connect=CODE in the browser.
+// 2. The person signs in, checks the code matches, clicks Approve: /api/device/approve makes a key.
+// 3. The script polls /api/device/poll with its secret and picks the key up, once.
+// Codes expire after 10 minutes; the key sits in the row only until the script collects it.
+
+const LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ" // no I or O, so codes are easy to read aloud
+export const DEVICE_TTL_MIN = 10
+
+export function newDeviceCode() {
+  let c = ""
+  for (let i = 0; i < 8; i++) c += LETTERS[randomInt(LETTERS.length)]
+  return c.slice(0, 4) + "-" + c.slice(4)
+}
+
+export const newDeviceSecret = () => randomBytes(32).toString("base64url")
 
 // ------------------------------------------------------------ cleaning what the script sends
 

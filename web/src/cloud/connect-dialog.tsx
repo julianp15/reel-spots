@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 type KeyInfo = { prefix: string; created_at: string; last_used_at: string | null } | null
 type Api = <T>(path: string, init?: RequestInit) => Promise<T>
 
-const REPO = "https://github.com/julianp15/reel-spots"
+const SHORTCUT = "https://www.icloud.com/shortcuts/078462fa05814c6b95f78e5984c99993"
 
 function Code({ children }: { children: string }) {
   const [copied, setCopied] = useState(false)
@@ -76,21 +76,37 @@ export function ConnectDialog({ open, onOpenChange, api }: { open: boolean; onOp
         <DialogHeader>
           <DialogTitle>Connect your Mac</DialogTitle>
           <DialogDescription>
-            Your Mac does the work: it reads the reels you share, asks Claude which place it is, and sends the result here.
+            Your Mac does the work: it reads the reels you share, asks Claude which place it is, and sends the result here. Needs a Mac and Claude Code.
           </DialogDescription>
         </DialogHeader>
         <ol className="space-y-5">
-          <Step n={1} title="Set up the script">
-            <p>
-              You need a Mac with Claude Code installed. Follow the{" "}
-              <a className="underline underline-offset-2" href={REPO + "#setup"} target="_blank" rel="noreferrer">
-                setup steps on GitHub
-              </a>
-              , or run:
-            </p>
-            <Code>{"git clone https://github.com/julianp15/reel-spots.git\ncd reel-spots && python3 reelspots.py setup"}</Code>
+          <Step n={1} title="Install Claude Code (if you haven't)">
+            <p>Reel Spots uses your own Claude plan. Install it, run <span className="font-mono">claude</span> once and sign in:</p>
+            <Code>{"curl -fsSL https://claude.ai/install.sh | bash\nclaude"}</Code>
           </Step>
-          <Step n={2} title="Make your personal key">
+          <Step n={2} title="Run setup">
+            <p>Paste this into Terminal. It checks everything, connects to this map (you'll click Approve here), and keeps running in the background.</p>
+            <Code>{"git clone https://github.com/julianp15/reel-spots.git ~/reel-spots\ncd ~/reel-spots && python3 reelspots.py setup"}</Code>
+          </Step>
+          <Step n={3} title="Add the iPhone Shortcut">
+            <p>
+              On your iPhone, open this link and tap <span className="text-foreground">Add Shortcut</span>. Then in Instagram,
+              tap Share → Share… → <span className="text-foreground">Save to Reel Spots</span>.
+            </p>
+            <Button asChild size="sm" variant="outline">
+              <a href={SHORTCUT} target="_blank" rel="noreferrer">
+                Get the “Save to Reel Spots” Shortcut
+              </a>
+            </Button>
+            <p className="text-xs">
+              It adds each reel to a Reminders list called “Reel Spots”, which your Mac reads. If it asks which list, pick that one.
+            </p>
+          </Step>
+        </ol>
+
+        <details className="group rounded-lg border px-3 py-2 text-muted-foreground">
+          <summary className="cursor-pointer text-xs font-medium select-none">Connect with a key instead</summary>
+          <div className="mt-3 space-y-2">
             {fresh ? (
               <>
                 <p className="text-foreground">Copy it now. It's only shown once.</p>
@@ -101,20 +117,17 @@ export function ConnectDialog({ open, onOpenChange, api }: { open: boolean; onOp
                 You have a key (<span className="font-mono">{info.prefix}…</span>), made {when(info.created_at)}, last used {when(info.last_used_at)}.
               </p>
             ) : (
-              <p>This lets your Mac add places to your map, and nobody else's.</p>
+              <p>A key lets a Mac add places to your map, and nobody else's.</p>
             )}
             {!fresh && (
-              <Button size="sm" variant={info ? "outline" : "default"} disabled={busy} onClick={makeKey}>
-                <KeyRoundIcon data-icon="inline-start" /> {info ? "Make a new key" : "Make my key"}
+              <Button size="sm" variant="outline" disabled={busy} onClick={makeKey}>
+                <KeyRoundIcon data-icon="inline-start" /> {info ? "Make a new key" : "Make a key"}
               </Button>
             )}
-          </Step>
-          <Step n={3} title="Connect it">
-            <p>In the reel-spots folder, run this and paste the key when asked:</p>
-            <Code>python3 reelspots.py cloud login</Code>
-            <p>From then on, every reel you save shows up here within a minute. Keep the key private, like a password.</p>
-          </Step>
-        </ol>
+            <p>Then run this in the reel-spots folder and paste it:</p>
+            <Code>python3 reelspots.py cloud login --paste</Code>
+          </div>
+        </details>
         <div className="border-t pt-3 text-xs text-muted-foreground">
           Want out?{" "}
           <button

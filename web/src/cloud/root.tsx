@@ -6,6 +6,7 @@ import App from "@/App"
 import { Button } from "@/components/ui/button"
 import { useDarkMode } from "@/lib/places"
 import type { Place } from "@/types"
+import { ApproveDialog, pendingConnectCode } from "./approve-dialog"
 import { ConnectDialog } from "./connect-dialog"
 
 const PUBLISHABLE_KEY = (import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ?? import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) as
@@ -60,6 +61,7 @@ function Centered({ children }: { children: React.ReactNode }) {
 }
 
 function Landing() {
+  const code = pendingConnectCode()
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-5xl content-center gap-8 px-4 py-10 sm:px-6 md:grid-cols-[1fr_auto] md:items-center md:gap-10 md:py-12">
       <div className="text-center md:text-left">
@@ -73,7 +75,12 @@ function Landing() {
       </div>
 
       {/* Sign-in comes right after the title on phones, and sits on the right on bigger screens. */}
-      <div className="flex w-full justify-center md:row-span-2 md:w-auto">
+      <div className="flex w-full flex-col items-center gap-3 md:row-span-2 md:w-auto">
+        {code && (
+          <p className="w-full max-w-[25rem] rounded-xl border border-orange-500/30 bg-orange-500/10 px-4 py-3 text-center text-sm">
+            Sign in to connect your Mac. Its code is <span className="font-mono font-semibold">{code}</span>.
+          </p>
+        )}
         <SignIn
           routing="hash"
           appearance={{
@@ -115,6 +122,7 @@ function CloudMap() {
   const [tried, setTried] = useState<Record<string, string>>({})
   const [loaded, setLoaded] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
+  const [approveCode, setApproveCode] = useState(pendingConnectCode)
   const last = useRef("")
 
   const api = useCallback(
@@ -164,8 +172,8 @@ function CloudMap() {
 
   // First visit with nothing on the map: open the "connect your Mac" steps.
   useEffect(() => {
-    if (loaded && !places.length) setConnectOpen(true)
-  }, [loaded, places.length])
+    if (loaded && !places.length && !approveCode) setConnectOpen(true)
+  }, [loaded, places.length, approveCode])
 
   const toggle = useCallback(
     (id: string) => {
@@ -220,6 +228,7 @@ function CloudMap() {
         }
       />
       <ConnectDialog open={connectOpen} onOpenChange={setConnectOpen} api={api} />
+      {approveCode && <ApproveDialog code={approveCode} api={api} onDone={() => setApproveCode(null)} />}
     </>
   )
 }
