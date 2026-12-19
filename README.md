@@ -194,11 +194,15 @@ From then on the watcher sends your places to the website after every new reel, 
 website sync across your devices. Your Mac still does all the work (Instagram, Claude, geocoding), so the website
 never sees your Claude plan or touches Instagram. The key is kept in `~/.config/reelspots/cloud_key`, readable only by you.
 
+**Friends.** Click the people icon on the website to get your invite link and send it to a friend. When they open it
+and tap **Add friend**, you can both see each other's lists (read-only: only you can tick off your spots). Nobody can
+find you without your link, **Make a new link** stops the old one working, and you can remove a friend any time.
+
 <details>
 <summary>How the website is built</summary>
 
 The same React app in `web/` builds two ways: `npm run build` makes the one-file local map, and
-`npm run build:cloud` makes the hosted site (`dist-cloud/`). On Vercel it's paired with four small
+`npm run build:cloud` makes the hosted site (`dist-cloud/`). On Vercel it's paired with a few small
 API routes in [`web/api/`](web/api/):
 
 | Route | Who calls it | What it does |
@@ -210,7 +214,9 @@ API routes in [`web/api/`](web/api/):
 | `POST /api/device/start` | your Mac | starts "Approve this Mac": a short code to show, a secret to poll with |
 | `POST /api/device/approve` | the website | you clicked Approve: makes a key for that Mac |
 | `POST /api/device/poll` | your Mac | collects that key, once (codes expire after 10 minutes) |
-| `DELETE /api/me` | the website | deletes all your places and your key |
+| `GET /api/places?user=…` | the website | a friend's places, only if you're friends |
+| `GET`/`POST`/`DELETE /api/friends` | the website | your invite link and friends; add a friend with their code; new link; unfriend |
+| `DELETE /api/me` | the website | deletes all your places, key, profile and friendships |
 
 Sign-in is [Clerk](https://clerk.com); data is in [Neon](https://neon.tech) Postgres, one row per place, keyed by user.
 Keys are stored only as SHA-256 hashes, and everything the script sends is checked and trimmed to known fields.

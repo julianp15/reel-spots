@@ -31,9 +31,11 @@ export interface AppProps {
   headerAction?: ReactNode
   /** What to show when there are no places at all. */
   emptyHint?: ReactNode
+  /** Set when looking at someone else's list: ticking is off, and this explains why. */
+  readOnly?: { title: string; description?: string }
 }
 
-export default function App({ places: PLACES, tried, onToggle: toggle, headerAction, emptyHint }: AppProps) {
+export default function App({ places: PLACES, tried, onToggle: toggle, headerAction, emptyHint, readOnly }: AppProps) {
   const dark = useDarkMode()
   const isPhone = useIsPhone()
   const selectRef = useRef<(p: Place) => void>(() => {})
@@ -90,12 +92,16 @@ export default function App({ places: PLACES, tried, onToggle: toggle, headerAct
 
   const toggleTried = useCallback(
     (id: string) => {
+      if (readOnly) {
+        toast(readOnly.title, { description: readOnly.description })
+        return
+      }
       const p = PLACES.find((x) => x.id === id)
       const nowTried = !tried[id]
       toggle(id)
       if (p) nowTried ? toast.success(`${p.name} marked as tried`, { description: "Nice! One more off the list 🎉" }) : toast(`${p.name} moved back to “to try”`)
     },
-    [PLACES, toggle, tried],
+    [PLACES, toggle, tried, readOnly],
   )
 
   const select = (p: Place) => {

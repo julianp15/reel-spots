@@ -2,30 +2,13 @@ import { useState } from "react"
 import { LaptopIcon } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
+import { clearPendingCode, pendingCode } from "./pending"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
 type Api = <T>(path: string, init?: RequestInit) => Promise<T>
 
-const KEY = "reelspots-connect"
-const CODE_RE = /^[A-Z]{4}-[A-Z]{4}$/
-
-/**
- * The code from a "connect this Mac" link (/?connect=ABCD-EFGH). Kept in sessionStorage so it
- * survives signing in (which can leave the page), and taken out of the address bar.
- */
-export function pendingConnectCode(): string | null {
-  const url = new URL(location.href)
-  const fromUrl = (url.searchParams.get("connect") ?? "").toUpperCase()
-  if (CODE_RE.test(fromUrl)) {
-    sessionStorage.setItem(KEY, fromUrl)
-    url.searchParams.delete("connect")
-    history.replaceState(null, "", url.pathname + url.search + url.hash)
-  }
-  const saved = sessionStorage.getItem(KEY)
-  return saved && CODE_RE.test(saved) ? saved : null
-}
-
-const clearCode = () => sessionStorage.removeItem(KEY)
+export const pendingConnectCode = () => pendingCode("connect")
+const clearCode = () => clearPendingCode("connect")
 
 /** "Connect this Mac?" with Approve / Not me. Approving makes the key the Mac is waiting for. */
 export function ApproveDialog({ code, api, onDone }: { code: string; api: Api; onDone: () => void }) {

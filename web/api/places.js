@@ -1,15 +1,19 @@
-// GET  /api/places  (website, signed in)  -> { places: [...] } for the signed-in user
+// GET  /api/places  (website, signed in)  -> { places: [...] } for the signed-in user (or ?user=<friend id>)
 // POST /api/places  (reelspots.py, key)   -> replaces that user's places with the list sent:
 //      body { places: [...] }. Places missing from the list are removed; "tried" ticks are kept.
 
-import { cleanPlaces, fail, json, keyUser, schema, sessionUser, sql } from "./_lib.js"
+import { areFriends, cleanPlaces, fail, json, keyUser, schema, sessionUser, sql } from "./_lib.js"
 
 const MAX_BODY = 4_000_000
 
 export async function GET(req) {
   await schema()
-  const user = await sessionUser(req)
-  if (!user) return fail(401, "Sign in first.")
+  const me = await sessionUser(req)
+  if (!me) return fail(401, "Sign in first.")
+  // ?user=<id> shows a friend's places, read-only, if you're friends.
+  const other = new URL(req.url).searchParams.get("user")
+  const user = other && other !== me ? other : me
+  if (user !== me && !(await areFriends(me, user))) return fail(403, "You can only see your friends' lists.")
   const rows = await sql`SELECT data, tried_at FROM places WHERE user_id = ${user} ORDER BY created_at DESC`
   return json({ places: rows.map((r) => ({ ...r.data, tried_at: r.tried_at })) })
 }

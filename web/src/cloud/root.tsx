@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ClerkProvider, SignIn, UserButton, useAuth } from "@clerk/react"
-import { LaptopIcon, LoaderCircleIcon } from "lucide-react"
+import { ArrowLeftIcon, LaptopIcon, LoaderCircleIcon, UsersIcon } from "lucide-react"
 import { toast } from "sonner"
 import App from "@/App"
 import { Button } from "@/components/ui/button"
 import { useDarkMode } from "@/lib/places"
 import type { Place } from "@/types"
 import { ApproveDialog, pendingConnectCode } from "./approve-dialog"
+import { Analytics } from "@vercel/analytics/react"
 import { ConnectDialog } from "./connect-dialog"
+import { AddFriendDialog, Avatar, type Friend, FriendsDialog, pendingFriendCode } from "./friends"
 
 const PUBLISHABLE_KEY = (import.meta.env.VITE_CLERK_PUBLISHABLE_KEY ?? import.meta.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) as
   | string
@@ -40,6 +42,8 @@ export function CloudRoot() {
   return (
     <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/" localization={localization}>
       <Gate />
+      {/* Visit counts only. Links can carry invite or connect codes, so the address is sent without them. */}
+      <Analytics beforeSend={(e) => ({ ...e, url: e.url.split(/[?#]/)[0] })} />
     </ClerkProvider>
   )
 }
@@ -62,6 +66,7 @@ function Centered({ children }: { children: React.ReactNode }) {
 
 function Landing() {
   const code = pendingConnectCode()
+  const friendCode = pendingFriendCode()
   return (
     <main className="mx-auto grid min-h-dvh w-full max-w-5xl content-center gap-8 px-4 py-10 sm:px-6 md:grid-cols-[1fr_auto] md:items-center md:gap-10 md:py-12">
       <div className="text-center md:text-left">
@@ -79,6 +84,11 @@ function Landing() {
         {code && (
           <p className="w-full max-w-[25rem] rounded-xl border border-orange-500/30 bg-orange-500/10 px-4 py-3 text-center text-sm">
             Sign in to connect your Mac. Its code is <span className="font-mono font-semibold">{code}</span>.
+          </p>
+        )}
+        {friendCode && !code && (
+          <p className="w-full max-w-[25rem] rounded-xl border border-orange-500/30 bg-orange-500/10 px-4 py-3 text-center text-sm">
+            A friend invited you 🎉 Sign in (or sign up) to see their list.
           </p>
         )}
         <SignIn
@@ -123,6 +133,10 @@ function CloudMap() {
   const [loaded, setLoaded] = useState(false)
   const [connectOpen, setConnectOpen] = useState(false)
   const [approveCode, setApproveCode] = useState(pendingConnectCode)
+  const [friendCode, setFriendCode] = useState(pendingFriendCode)
+  const [friendsOpen, setFriendsOpen] = useState(false)
+  // Whose map is on screen: null = yours, or a friend's (read-only).
+  const [viewing, setViewing] = useState<Pick<Friend, "id" | "name" | "image_url"> | null>(null)
   const last = useRef("")
 
   const api = useCallback(
@@ -145,7 +159,7 @@ function CloudMap() {
     const load = async () => {
       if (document.visibilityState === "hidden") return
       try {
-        const { places: rows } = await api<{ places: CloudPlace[] }>("places")
+        const { places: rows } = await api<{ places: CloudPlace[] }>(viewing ? `places?user=${encodeURIComponent(viewing.id)}` : "places")
         if (stopped) return
         const text = JSON.stringify(rows)
         if (text !== last.current) {
@@ -154,11 +168,19 @@ function CloudMap() {
           setTried(Object.fromEntries(rows.filter((p) => p.tried_at).map((p) => [p.id, p.tried_at!])))
         }
       } catch (e) {
-        if (!stopped && !loaded) toast.error("Couldn't load your spots", { description: String((e as Error).message) })
+        if (stopped) return
+        if (viewing) {
+          toast.error(`Couldn't load ${viewing.name}'s list`, { description: String((e as Error).message) })
+          setViewing(null)
+        } else if (!loaded) toast.error("Couldn't load your spots", { description: String((e as Error).message) })
       } finally {
         if (!stopped) setLoaded(true)
       }
     }
+    // Switching maps: start empty, so the new list doesn't look like a pile of "new spots".
+    last.current = ""
+    setPlaces([])
+    setTried({})
     load()
     const id = setInterval(load, 10_000)
     document.addEventListener("visibilitychange", load)
@@ -168,12 +190,16 @@ function CloudMap() {
       document.removeEventListener("visibilitychange", load)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api])
+  }, [api, viewing])
 
   // First visit with nothing on the map: open the "connect your Mac" steps.
+  // Only on the very first load: switching back from a friend's map briefly shows an empty list.
+  const checkedFirstLoad = useRef(false)
   useEffect(() => {
-    if (loaded && !places.length && !approveCode) setConnectOpen(true)
-  }, [loaded, places.length, approveCode])
+    if (!loaded || checkedFirstLoad.current) return
+    checkedFirstLoad.current = true
+    if (!places.length && !approveCode && !friendCode && !viewing) setConnectOpen(true)
+  }, [loaded, places.length, approveCode, friendCode, viewing])
 
   const toggle = useCallback(
     (id: string) => {
@@ -206,12 +232,32 @@ function CloudMap() {
 
   return (
     <>
+      {viewing && (
+        <div className="fixed top-[max(0.75rem,env(safe-area-inset-top))] left-1/2 z-[700] flex max-w-[calc(100vw-6rem)] -translate-x-1/2 items-center gap-2 rounded-full border bg-background/90 py-1 pr-1 pl-1.5 shadow-lg backdrop-blur-xl md:left-[calc(50%+210px)]">
+          <Avatar name={viewing.name} src={viewing.image_url} className="size-7" />
+          <span className="truncate text-sm">
+            <span className="font-medium">{viewing.name.split(" ")[0]}'s</span> map
+          </span>
+          <Button size="sm" variant="secondary" className="rounded-full" onClick={() => setViewing(null)}>
+            <ArrowLeftIcon data-icon="inline-start" /> Mine
+          </Button>
+        </div>
+      )}
       <App
+        key={viewing?.id ?? "me"}
         places={places}
+        readOnly={
+          viewing
+            ? { title: `This is ${viewing.name.split(" ")[0]}'s list`, description: "Only they can tick spots off. Tap “Mine” to go back to yours." }
+            : undefined
+        }
         tried={tried}
         onToggle={toggle}
         headerAction={
           <>
+            <Button variant="ghost" size="icon" aria-label="Friends" title="Friends" onClick={() => setFriendsOpen(true)}>
+              <UsersIcon />
+            </Button>
             <Button variant="ghost" size="icon" aria-label="Connect your Mac" title="Connect your Mac" onClick={() => setConnectOpen(true)}>
               <LaptopIcon />
             </Button>
@@ -219,16 +265,39 @@ function CloudMap() {
           </>
         }
         emptyHint={
+          viewing ? (
+            `${viewing.name.split(" ")[0]} hasn't saved any spots yet.`
+          ) : (
           <>
             Connect your Mac to start filling your map.{" "}
             <button className="underline underline-offset-2" onClick={() => setConnectOpen(true)}>
               Show me how
             </button>
           </>
+          )
         }
       />
       <ConnectDialog open={connectOpen} onOpenChange={setConnectOpen} api={api} />
       {approveCode && <ApproveDialog code={approveCode} api={api} onDone={() => setApproveCode(null)} />}
+      <FriendsDialog
+        open={friendsOpen}
+        onOpenChange={setFriendsOpen}
+        api={api}
+        onView={(f) => {
+          setFriendsOpen(false)
+          setViewing(f)
+        }}
+      />
+      {friendCode && !approveCode && (
+        <AddFriendDialog
+          code={friendCode}
+          api={api}
+          onDone={(added) => {
+            setFriendCode(null)
+            if (added) setViewing({ id: added.id, name: added.name, image_url: null })
+          }}
+        />
+      )}
     </>
   )
 }

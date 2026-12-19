@@ -1,0 +1,8 @@
+# Only the website (web/) is deployed. Never upload personal data or secrets.
+/*
+!/web
+/web/node_modules
+/web/dist
+/web/dist-cloud
+/web/.vercel
+/web/.env*

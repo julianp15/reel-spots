@@ -6,7 +6,7 @@
 // Personal keys are stored only as a SHA-256 hash, so a database leak doesn't leak working keys.
 
 import { createHash, randomBytes, randomInt } from "node:crypto"
-import { verifyToken } from "@clerk/backend"
+import { createClerkClient, verifyToken } from "@clerk/backend"
 import { neon } from "@neondatabase/serverless"
 
 export const sql = neon(process.env.DATABASE_URL ?? "")
@@ -23,6 +23,20 @@ export function schema() {
       created_at timestamptz NOT NULL DEFAULT now(),
       updated_at timestamptz NOT NULL DEFAULT now(),
       PRIMARY KEY (user_id, id)
+    )`
+    await sql`CREATE TABLE IF NOT EXISTS profiles (
+      user_id     text        PRIMARY KEY,
+      name        text        NOT NULL,
+      image_url   text,
+      invite_code text        NOT NULL UNIQUE,
+      updated_at  timestamptz NOT NULL DEFAULT now()
+    )`
+    // Stored both ways round (A->B and B->A), so "my friends" is one simple lookup.
+    await sql`CREATE TABLE IF NOT EXISTS friendships (
+      user_id    text        NOT NULL,
+      friend_id  text        NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (user_id, friend_id)
     )`
     await sql`CREATE TABLE IF NOT EXISTS device_codes (
       code        text        PRIMARY KEY,
@@ -104,6 +118,43 @@ export function newDeviceCode() {
 }
 
 export const newDeviceSecret = () => randomBytes(32).toString("base64url")
+
+// ------------------------------------------------------------ friends
+//
+// Each person has a profile (name and picture from their sign-in) and a private invite code.
+// Opening someone's invite link and tapping "Add friend" makes you friends both ways; friends
+// can see each other's places, read-only. A new invite code stops old links from working.
+
+const clerk = createClerkClient({ secretKey: process.env.CLERK_SECRET_KEY })
+
+export const newInviteCode = () => newDeviceCode() // same easy-to-read XXXX-XXXX shape
+
+/** Creates or refreshes the signed-in user's profile from Clerk. Returns { name, image_url, invite_code }. */
+export async function ensureProfile(userId) {
+  let name = "Someone"
+  let image = null
+  try {
+    const u = await clerk.users.getUser(userId)
+    name = (u.fullName || u.firstName || u.username || u.primaryEmailAddress?.emailAddress?.split("@")[0] || name).slice(0, 80)
+    image = u.imageUrl || null
+  } catch {
+    /* Clerk unreachable: keep whatever we had */
+  }
+  for (let tries = 0; tries < 5; tries++) {
+    const rows = await sql`
+      INSERT INTO profiles (user_id, name, image_url, invite_code) VALUES (${userId}, ${name}, ${image}, ${newInviteCode()})
+      ON CONFLICT (user_id) DO UPDATE SET name = CASE WHEN ${name} = 'Someone' THEN profiles.name ELSE ${name} END,
+        image_url = COALESCE(${image}, profiles.image_url), updated_at = now()
+      RETURNING name, image_url, invite_code`.catch((e) => (String(e).includes("invite_code") ? null : Promise.reject(e)))
+    if (rows?.length) return rows[0]
+  }
+  throw new Error("Couldn't save your profile.")
+}
+
+export async function areFriends(a, b) {
+  const rows = await sql`SELECT 1 FROM friendships WHERE user_id = ${a} AND friend_id = ${b}`
+  return rows.length > 0
+}
 
 // ------------------------------------------------------------ cleaning what the script sends
 
